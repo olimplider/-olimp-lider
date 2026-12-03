@@ -1601,6 +1601,57 @@ app.post('/api/tests', authRequired, (req, res) => {
 const quizParse = require('./quizParse');
 const quizImportUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 8 * 1024 * 1024 } });
 
+// Namuna .docx — o'qituvchi formatni ko'rib olishi uchun (yuklab olinadi, yozuv emas)
+app.get('/api/tests/import/template', authRequired, (req, res) => {
+  if (!['admin', 'super_admin', 'branch_admin', 'teacher'].includes(req.user.role)) {
+    return res.status(403).json({ error: 'Ruxsat yo`q' });
+  }
+  const { Document, Packer, Paragraph, TextRun } = require('docx');
+  const lines = [
+    ['h', 'Nazorat ishi — onlayn test namunasi'],
+    ['p', 'Format talablari:'],
+    ['p', '• Har bir savol 1., 2., 3. raqami bilan boshlanadi'],
+    ['p', '• Variantlar A), B), C), D) ko`rinishida yoziladi'],
+    ['p', '• To`g`ri javob "Javob: B" qatorida ko`rsatiladi'],
+    ['p', ''],
+    ['q', '1. 5 + 7 = ?'],
+    ['o', 'A) 10'],
+    ['o', 'B) 12'],
+    ['o', 'C) 13'],
+    ['o', 'D) 14'],
+    ['a', 'Javob: B'],
+    ['p', ''],
+    ['q', '2. 3 x 4 = ?'],
+    ['o', 'A) 7'],
+    ['o', 'B) 12'],
+    ['o', 'C) 14'],
+    ['o', 'D) 16'],
+    ['a', 'Javob: B'],
+    ['p', ''],
+    ['q', '3. O`zbekiston poytaxti qaysi shahar?'],
+    ['o', 'A) Samarqand'],
+    ['o', 'B) Toshkent'],
+    ['o', 'C) Buxoro'],
+    ['o', 'D) Andijon'],
+    ['a', 'Javob: B'],
+    ['p', ''],
+    ['p', 'Eslatma: Javob qatorini yozmasangiz, savol import bo`ladi, lekin to`g`ri javobni qo`lda belgilashingiz kerak bo`ladi.'],
+  ];
+  const children = lines.map(([kind, text]) => {
+    const bold = kind === 'h' || kind === 'q';
+    const size = kind === 'h' ? 32 : kind === 'q' ? 26 : 22;
+    return new Paragraph({ children: [new TextRun({ text, bold, size })] });
+  });
+  const doc = new Document({ sections: [{ children }] });
+  Packer.toBuffer(doc)
+    .then((buf) => {
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+      res.setHeader('Content-Disposition', 'attachment; filename="onlayn-test-namunasi.docx"');
+      res.send(buf);
+    })
+    .catch((e) => res.status(500).json({ error: 'Namuna yaratib bo`lmadi: ' + e.message }));
+});
+
 app.post('/api/tests/import/preview', authRequired, (req, res) => {
   if (!['admin', 'super_admin', 'branch_admin', 'teacher'].includes(req.user.role)) {
     return res.status(403).json({ error: 'Ruxsat yo`q' });

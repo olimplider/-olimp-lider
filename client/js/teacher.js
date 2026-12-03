@@ -538,9 +538,14 @@
           <div id="ntImportBox" style="display:none;margin-top:8px">
             <div class="form-group"><label>.docx fayl</label><input type="file" id="ntImportFile" accept=".docx,.doc"></div>
             <div class="form-group"><label>yoki matnni shu yerga qo'ying</label><textarea id="ntImportText" rows="6" style="width:100%" placeholder="1. Savol matni?&#10;A) variant1&#10;B) variant2&#10;C) variant3&#10;D) variant4&#10;Javob: B"></textarea></div>
-            <div style="display:flex;gap:8px;align-items:center">
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
               <button class="btn btn-primary btn-sm" id="ntImportGo">Savollarni olish</button>
+              <button class="btn btn-outline btn-sm" id="ntImportTpl">📄 Namuna .docx</button>
               <span class="muted" id="ntImportInfo" style="font-size:12px"></span>
+            </div>
+            <div class="muted" style="margin-top:6px;font-size:12px">
+              Format: har bir savol <strong>1.</strong> bilan boshlanadi, variantlar <strong>A) B) C) D)</strong>,
+              to\`g\`ri javob <strong>Javob: B</strong> qatorida. Namunani yuklab olib, Word\`da shu formatda tayyorlang.
             </div>
           </div>
         </div>
@@ -633,6 +638,14 @@
         document.getElementById('ntImportBox').style.display = 'none';
       }
     }
+
+    document.getElementById('ntImportTpl').addEventListener('click', async () => {
+      try {
+        await API.download('/api/tests/import/template', 'onlayn-test-namunasi.docx');
+      } catch (e) {
+        toast(e.message, 'error');
+      }
+    });
 
     document.getElementById('ntImportGo').addEventListener('click', async () => {
       const fileInput = document.getElementById('ntImportFile');

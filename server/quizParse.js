@@ -160,6 +160,9 @@ function parseQuizText(text) {
     }
 
     if (cur) {
+      // "Javob: X" qatoridan keyin kelgan erkin matn — savol emas (izoh/sarlavha):
+      // savolga yopishmaydi, tashlab ketiladi.
+      if (cur.answer) continue;
       // Savol matnining davomi (yoki variant sifatida tanilmagan qator)
       cur.text += ' ' + line.trim();
     }
