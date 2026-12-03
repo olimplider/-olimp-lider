@@ -13,6 +13,7 @@ const db = require('./db');
 const secretPages = require('./secret-pages');
 const telegram = require('./telegram');
 const secrets = require('./secrets');
+const quiz = require('./quiz');
 
 // ---------- .env.local yuklash (dotenv o'rniga, minimal) ----------
 // TELEGRAM_BOT_TOKEN kabi maxfiy qiymatlar shu yerda, git'ga tushmaydi.
@@ -1496,6 +1497,11 @@ app.post('/api/teacher/attendance/bulk', authRequired, teacherOnly, (req, res) =
 
 // ---------- Nazorat topshiriqlari ----------
 app.get('/api/tests', authRequired, (req, res) => {
+  // Onlayn test javoblari (correct) faqat boshqaruvchilarga: ota-ona/doctor
+  // faqat /api/parent/tests dan foydalanadi (javobsiz).
+  if (req.user.role === 'parent' || req.user.role === 'doctor') {
+    return res.status(403).json({ error: 'Ruxsat yo`q' });
+  }
   const className = String(req.query.className || '').trim();
   let list = db.store.tests;
   if (req.user.role === 'teacher') list = list.filter((t) => t.teacherId === req.user.teacherId);
@@ -1511,6 +1517,10 @@ app.get('/api/tests', authRequired, (req, res) => {
 });
 
 app.post('/api/tests', authRequired, (req, res) => {
+  // Nazoratni faqat o'qituvchi/boshqaruvchi yaratadi (ota-ona, doctor — yo'q)
+  if (!['admin', 'super_admin', 'branch_admin', 'teacher'].includes(req.user.role)) {
+    return res.status(403).json({ error: 'Ruxsat yo`q' });
+  }
   let teacher = null;
   if (req.user.role === 'teacher') {
     teacher = currentTeacher(req);
@@ -1522,6 +1532,36 @@ app.post('/api/tests', authRequired, (req, res) => {
   const subject = String(b.subject || '').trim();
   if (!title || !className || !subject) return res.status(400).json({ error: 'Ma`lumot to`liq emas' });
   if (teacher && !canClass(teacher, className)) return res.status(403).json({ error: 'Bu sinf sizga biriktirilmagan' });
+
+  // Onlayn test rejimi: savollar majburiy va to`g`ri tekshiriladi
+  const mode = b.mode === 'online' ? 'online' : 'paper';
+  let questions = [];
+  if (mode === 'online') {
+    const raw = Array.isArray(b.questions) ? b.questions : [];
+    if (!raw.length) return res.status(400).json({ error: 'Kamida 1 ta savol kerak' });
+    for (let i = 0; i < raw.length; i++) {
+      const q = raw[i] || {};
+      const text = String(q.text || '').trim();
+      const opts = (Array.isArray(q.options) ? q.options : []).map((o) => String(o || '').trim());
+      const correct = Number(q.correct);
+      if (!text) return res.status(400).json({ error: `${i + 1}-savol matni bo\`sh\`` });
+      if (opts.filter(Boolean).length < 2) return res.status(400).json({ error: `${i + 1}-savolda kamida 2 ta variant kerak` });
+      if (!Number.isInteger(correct) || correct < 0 || correct >= opts.length || !opts[correct]) {
+        return res.status(400).json({ error: `${i + 1}-savolda to\`g\`ri javob belgilanmagan` });
+      }
+      questions.push({
+        text,
+        options: opts,
+        correct,
+        ball: Number(q.ball) > 0 ? Number(q.ball) : 0, // 0 = bo`linadi (save dan oldin hisoblanadi)
+      });
+    }
+    // Ballarni ajratish: har bir savolga ball kiritilmagan bo`lsa — maxScore / savollar soni
+    if (!questions.some((q) => q.ball > 0)) {
+      const per = Math.max(1, Math.round((Number(b.maxScore) || 100) / questions.length));
+      questions.forEach((q) => (q.ball = per));
+    }
+  }
 
   // Filial: o'qituvchi — o'z filiali, super admin — tanlagan filial
   let branchId = teacherBranchId(req, teacher);
@@ -1542,12 +1582,24 @@ app.post('/api/tests', authRequired, (req, res) => {
     maxScore: Number(b.maxScore) || 100,
     results: Array.isArray(b.results) ? b.results : [],
     createdAt: new Date().toISOString(),
+    // Onlayn test qo`shimchalari (eski yozuvlarda yo`q — backward-compatible)
+    mode,
+    ...(mode === 'online'
+      ? {
+          questions,
+          timeLimitSec: Math.max(0, Number(b.timeLimitSec) || 0),
+          maxAttempts: Math.max(1, Number(b.maxAttempts) || 1),
+        }
+      : {}),
   });
   db.saveCollection('tests');
   res.status(201).json({ ok: true });
 });
 
 app.put('/api/tests/:id/results', authRequired, (req, res) => {
+  if (!['admin', 'super_admin', 'branch_admin', 'teacher'].includes(req.user.role)) {
+    return res.status(403).json({ error: 'Ruxsat yo`q' });
+  }
   const test = db.store.tests.find((t) => t.id === Number(req.params.id));
   if (!test) return res.status(404).json({ error: 'Nazorat topilmadi' });
   if (req.user.role === 'teacher' && test.teacherId !== req.user.teacherId) {
@@ -1569,6 +1621,9 @@ app.put('/api/tests/:id/results', authRequired, (req, res) => {
 });
 
 app.delete('/api/tests/:id', authRequired, (req, res) => {
+  if (!['admin', 'super_admin', 'branch_admin', 'teacher'].includes(req.user.role)) {
+    return res.status(403).json({ error: 'Ruxsat yo`q' });
+  }
   const test = db.store.tests.find((t) => t.id === Number(req.params.id));
   if (!test) return res.status(404).json({ error: 'Nazorat topilmadi' });
   if (req.user.role === 'teacher' && test.teacherId !== req.user.teacherId) {
@@ -2040,11 +2095,13 @@ app.get('/api/telegram/links', authRequired, adminOnly, (req, res) => {
   const activeLinks = new Map();
   for (const l of telegram.links()) { if (l.active) activeLinks.set(l.userId, l); }
   const superUser = req.user.role === 'admin' || req.user.role === 'super_admin';
+  // Filial filtri — /api/telegram/status bilan bir xil: o'quvchining filiali bo'yicha
+  const ownStudentIds = new Set(scopeByBranch(req, db.store.students).map((s) => s.id));
   const rows = [];
   for (const u of db.store.users) {
     if (u.role !== 'parent') continue;
-    if (!superUser && Number(u.branch_id) !== Number(req.user.branch_id)) continue;
     const kids = telegram.parentStudents(u);
+    if (!superUser && !kids.some((s) => ownStudentIds.has(s.id))) continue;
     const st = kids[0] || null;
     const l = activeLinks.get(u.id);
     rows.push({
@@ -2061,7 +2118,8 @@ app.get('/api/telegram/links', authRequired, adminOnly, (req, res) => {
       tgUsername: l ? (l.tgUsername || '') : '',
     });
   }
-  rows.sort((a, b) => String(a.student).localeCompare(String(b.student)));
+  // Panel bilan bir xil tartib: sinf, keyin o'quvchi ismi
+  rows.sort((a, b) => String(a.className).localeCompare(String(b.className)) || String(a.student).localeCompare(String(b.student)));
   res.json({
     bot: telegram.botInfo(),
     rows,
@@ -2182,7 +2240,23 @@ app.put('/api/students/:id', authRequired, adminOnly, async (req, res) => {
   if (b.birthDate !== undefined) student.birthDate = b.birthDate || null;
   if (b.monthlyFee !== undefined) student.monthlyFee = Number(b.monthlyFee) || 0;
   if (b.address !== undefined) student.address = String(b.address || '').trim();
-  if (b.parentName !== undefined) student.parentName = String(b.parentName || '').trim();
+  if (b.parentName !== undefined) {
+    const newParentName = String(b.parentName || '').trim();
+    const oldParentName = String(student.parentName || '').trim();
+    student.parentName = newParentName;
+    // Ota-ona hisobining fullName'ini sinxronlash — faqat ism avtomatik yoki
+    // eski parentName ga teng bo'lsa (qo'lda kiritilgan ism buzilmaydi)
+    if (newParentName && newParentName !== oldParentName) {
+      db.store.users.forEach((u) => {
+        if (u.role !== 'parent') return;
+        if (!telegram.parentStudents(u).some((s) => s.id === student.id)) return;
+        const fn = String(u.fullName || '').trim();
+        const isAuto = !fn || fn === oldParentName || /ning ota-onasi$/i.test(fn);
+        if (isAuto) u.fullName = newParentName;
+      });
+      db.saveCollection('users');
+    }
+  }
   if (b.parentPhone !== undefined) student.parentPhone = String(b.parentPhone || '').trim();
   // O'quvchini boshqa filialga ko'chirish (faqat super admin)
   if (b.branch_id !== undefined && isSuperUser(req)) {
@@ -3117,7 +3191,7 @@ app.get('/api/telegram/status', authRequired, adminOnly, (req, res) => {
       userId: u.id,
       name: st ? telegram.fio(st) : u.fullName,
       className: st ? st.className : '',
-      parentName: u.fullName,
+      parentName: u.fullName || (st ? st.parentName : ''),
       phone: st ? st.parentPhone : '',
       linked: !!l,
       tgUsername: l ? l.tgUsername : '',
@@ -3982,6 +4056,11 @@ app.get('/api/chat/unread', authRequired, (req, res) => {
   const count = db.store.messages.filter((m) => m.to === me.id && !m.read).length;
   res.json({ count });
 });
+
+// ---------- ONLAYN TEST (QUIZ) MODULI ----------
+// Router alohida faylda (server/quiz.js), shu yerda authRequired bilan ulanadi.
+// 404 ishlovchisidan OLDIN turishi shart.
+quiz.register(app, authRequired);
 
 // ---------- Jarayon to'xtatilishini boshqarish ----------
 // DB yozuvlari navbatda (writeQueue) bajariladi. Jarayon to'xtatilganda

@@ -6,7 +6,7 @@ const path = require('path');
 const bcrypt = require('bcryptjs');
 
 const DATA_DIR = path.join(__dirname, '..', 'data');
-const COLLECTIONS = ['students', 'users', 'payments', 'attendance', 'grades', 'teachers', 'tests', 'settings', 'subjects', 'teacher_attendance', 'medical', 'healthchecks', 'doctors', 'messages', 'schedule', 'telegram_links', 'telegram_log', 'branches'];
+const COLLECTIONS = ['students', 'users', 'payments', 'attendance', 'grades', 'teachers', 'tests', 'settings', 'subjects', 'teacher_attendance', 'medical', 'healthchecks', 'doctors', 'messages', 'schedule', 'telegram_links', 'telegram_log', 'branches', 'quiz_attempts'];
 const OBJECT_COLLECTIONS = ['settings'];
 
 const store = {
@@ -28,6 +28,8 @@ const store = {
   telegram_links: [],
   telegram_log: [],
   branches: [],
+  // Onlayn test urinishlari (quiz moduli): { id, testId, studentId, answers, score, startedAt, finishedAt }
+  quiz_attempts: [],
 };
 
 // ---------- Saqlash rejimi ----------

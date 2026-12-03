@@ -22,6 +22,7 @@
     diary: 'Kundalik',
     payments: 'To\'lovlar',
     teachers: 'O\'qituvchilar',
+    quiz: 'Onlayn testlar',
   };
 
   async function loadData(force = false) {
@@ -71,6 +72,7 @@
   });
 
   async function render() {
+    if (typeof quizTimer !== 'undefined' && quizTimer) { clearInterval(quizTimer); quizTimer = null; }
     content.innerHTML = '<div class="empty-state">Yuklanmoqda...</div>';
     try {
       await loadData();
@@ -83,6 +85,7 @@
       else if (section === 'diary') renderDiary();
       else if (section === 'teachers') renderTeachers();
       else if (section === 'payments') renderPayments();
+      else if (section === 'quiz') await renderQuizzes();
       // Farzand tanlash panelini barcha bo'limlarning yuqorisiga qo'shamiz
       const sw = childSwitcherHtml();
       if (sw) {
@@ -463,6 +466,154 @@
     content.innerHTML = `${hero()}
       <div class="panel"><div class="panel-header"><h3>To'lovlar tarixi</h3><span class="badge badge-blue">${nowYear}: ${paidCount} oy to'langan</span></div>
       <div class="table-wrap"><table><thead><tr><th>Oy</th><th>Holat</th></tr></thead><tbody>${rows.join('')}</tbody></table></div></div>`;
+  }
+
+  // ---------- ONLAYN TESTLAR ----------
+  let quizTimer = null; // setInterval ID (bo'lim almashganda to'xtatiladi)
+
+  async function renderQuizzes() {
+    if (quizTimer) { clearInterval(quizTimer); quizTimer = null; }
+    const tests = await API.get('/api/parent/tests');
+    if (!tests.length) {
+      content.innerHTML = `${hero()}
+        <div class="panel"><div class="empty-state"><h4>Hali onlayn test yo'q</h4><p class="muted">O'qituvchi onlayn test yaratganda shu yerda ko'rinadi.</p></div></div>`;
+      return;
+    }
+    const cards = tests.map((t) => {
+      const mine = (t.attempts || []).find((a) => Number(a.studentId) === Number(currentStudentId)) || {};
+      const done = mine.count || 0;
+      const max = t.maxAttempts || 1;
+      const finished = done >= max;
+      const last = mine.lastScore;
+      return `
+        <div class="panel">
+          <div class="panel-header"><h3>${escapeHtml(t.title)}</h3><span class="badge badge-blue">${escapeHtml(t.subject)}</span></div>
+          <div class="panel-body" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+            <span class="badge badge-purple">${escapeHtml(t.className)}</span>
+            <span class="muted">${t.questionsCount} savol • ${t.totalBall} ball${t.timeLimitSec ? ' • ' + Math.round(t.timeLimitSec / 60) + ' daqiqa' : ''}</span>
+            ${last !== null && last !== undefined ? `<span class="badge badge-green">Oxirgi: ${last}/${t.totalBall}</span>` : ''}
+            <span class="muted">Urinish: ${done}/${max}</span>
+            <div style="margin-left:auto">
+              ${finished
+                ? `<span class="badge badge-blue">Topshirildi</span>`
+                : `<button class="btn btn-primary btn-sm" onclick="window.appStartQuiz(${t.id})">${done > 0 ? 'Davom etish' : 'Boshlash'}</button>`}
+            </div>
+          </div>
+        </div>`;
+    }).join('');
+    content.innerHTML = `${hero()}${cards}`;
+  }
+
+  // Testni boshlash → savollar ekrani (taymer bilan)
+  window.appStartQuiz = async (testId) => {
+    if (!currentStudentId) return toast('Farzand tanlanmagan', 'error');
+    try {
+      const start = await API.post('/api/parent/tests/' + testId + '/start', { studentId: currentStudentId });
+      const quiz = await API.get('/api/parent/tests/' + testId + '/quiz');
+      renderQuizRunner(quiz, start);
+    } catch (e) {
+      toast(e.message, 'error');
+      renderQuizzes();
+    }
+  };
+
+  function renderQuizRunner(quiz, start) {
+    const answers = quiz.questions.map(() => null);
+    const deadline = quiz.timeLimitSec > 0
+      ? new Date(start.startedAt).getTime() + quiz.timeLimitSec * 1000
+      : null;
+
+    const qHtml = quiz.questions.map((q, i) => `
+      <div class="panel" style="margin-bottom:12px">
+        <div class="panel-header"><h3>${i + 1}. ${escapeHtml(q.text)}</h3><span class="badge badge-blue">${q.ball} ball</span></div>
+        <div class="panel-body" data-q="${i}">
+          ${q.options.map((o, oi) => `
+            <label style="display:flex;gap:8px;align-items:center;padding:8px 10px;border:1px solid var(--border);border-radius:8px;margin-bottom:6px;cursor:pointer">
+              <input type="radio" name="qq${i}" value="${oi}">
+              <span>${escapeHtml(o)}</span>
+            </label>`).join('')}
+        </div>
+      </div>`).join('');
+
+    content.innerHTML = `
+      <div class="panel" style="margin-bottom:14px;position:sticky;top:8px;z-index:5">
+        <div class="panel-body" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+          <strong>${escapeHtml(quiz.title)}</strong>
+          <span class="badge badge-blue">${escapeHtml(quiz.subject)}</span>
+          <span class="muted">${quiz.questions.length} savol • ${quiz.totalBall} ball</span>
+          <span id="quizTimer" class="badge ${deadline ? 'badge-purple' : 'badge-blue'}" style="margin-left:auto;font-size:14px">${deadline ? '…' : 'Chegarasiz'}</span>
+        </div>
+      </div>
+      ${qHtml}
+      <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:6px">
+        <button class="btn btn-outline" onclick="window.appCancelQuiz()">Bekor</button>
+        <button class="btn btn-primary" id="quizSubmit">Topshirish</button>
+      </div>`;
+
+    // Ovoz berishni yig'ish
+    content.querySelectorAll('[data-q]').forEach((box) => {
+      box.addEventListener('change', (e) => {
+        if (e.target.type === 'radio') answers[Number(box.dataset.q)] = Number(e.target.value);
+      });
+    });
+
+    // Taymer — server startedAt dan hisoblanadi (server chegarasi asosiy himoya)
+    const timerEl = document.getElementById('quizTimer');
+    function tick() {
+      if (!deadline) return;
+      const left = Math.max(0, Math.floor((deadline - Date.now()) / 1000));
+      const m = String(Math.floor(left / 60)).padStart(2, '0');
+      const s = String(left % 60).padStart(2, '0');
+      timerEl.textContent = `⏱ ${m}:${s}`;
+      if (left <= 0) {
+        clearInterval(quizTimer);
+        quizTimer = null;
+        doSubmit(true); // avtomatik yuborish (server muddat o'tgan bo'lsa rad etadi)
+      }
+    }
+    tick();
+    if (deadline) quizTimer = setInterval(tick, 1000);
+
+    window.appCancelQuiz = () => {
+      if (quizTimer) { clearInterval(quizTimer); quizTimer = null; }
+      if (!confirm('Test yakunlanmadi. Chiqasizmi? (davom etish mumkin)')) return;
+      renderQuizzes();
+    };
+
+    let submitting = false;
+    async function doSubmit(auto) {
+      if (submitting) return;
+      if (!auto && !confirm('Javoblar yuborilsinmi?')) return;
+      submitting = true;
+      if (quizTimer) { clearInterval(quizTimer); quizTimer = null; }
+      try {
+        const r = await API.post('/api/parent/tests/' + quiz.id + '/submit', { attemptId: start.attemptId, answers });
+        renderQuizResult(quiz, r);
+      } catch (e) {
+        submitting = false;
+        toast(e.message, 'error');
+        if (e.message && e.message.indexOf('Vaqt tugagan') >= 0) {
+          renderQuizResult(quiz, { score: 0, total: quiz.totalBall, expired: true, correctCount: 0, questionsCount: quiz.questions.length });
+        }
+      }
+    }
+    document.getElementById('quizSubmit').addEventListener('click', () => doSubmit(false));
+  }
+
+  function renderQuizResult(quiz, r) {
+    if (quizTimer) { clearInterval(quizTimer); quizTimer = null; }
+    const pct = r.total ? Math.round((r.score / r.total) * 100) : 0;
+    content.innerHTML = `
+      <div class="panel" style="max-width:520px;margin:20px auto;text-align:center">
+        <div class="panel-body" style="padding:28px 20px">
+          <div style="font-size:44px;font-weight:700;color:var(--primary)">${r.score}/${r.total}</div>
+          <div class="muted" style="margin:6px 0 14px">${pct}% • ${r.correctCount || 0} ta to'g'ri javob (jami ${r.questionsCount} savol)</div>
+          ${r.expired ? '<div class="alert-error" style="display:block;margin-bottom:12px">Vaqt tugagan</div>' : ''}
+          ${r.savedScore !== undefined && r.savedScore !== r.score ? `<div class="muted" style="margin-bottom:10px">Eng yuqori natijangiz: ${r.savedScore}/${r.total}</div>` : ''}
+          <button class="btn btn-primary" onclick="window.appBackToQuizzes()">Testlar ro'yxatiga qaytish</button>
+        </div>
+      </div>`;
+    window.appBackToQuizzes = () => renderQuizzes();
   }
 
   document.getElementById('logoutBtn').addEventListener('click', () => {

@@ -493,7 +493,7 @@
 
     const cards = tests.map((t) => `
       <div class="panel">
-        <div class="panel-header"><h3>${escapeHtml(t.title)}</h3><span class="badge badge-blue">${escapeHtml(t.subject)}</span></div>
+        <div class="panel-header"><h3>${escapeHtml(t.title)}</h3><span class="badge badge-blue">${escapeHtml(t.subject)}</span>${t.mode === 'online' ? `<span class="badge badge-green">Onlayn • ${Array.isArray(t.questions) ? t.questions.length : 0} savol</span>` : ''}</div>
         <div class="panel-body" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
           <span class="badge badge-purple">${escapeHtml(t.className)}</span>
           <span class="muted">${escapeHtml(t.date)} • max ${t.maxScore} ball</span>
@@ -521,10 +521,97 @@
         <div class="form-group"><label>Sana</label><input type="date" id="ntDate" class="date-pick" value="${todayStr()}"></div>
         <div class="form-group"><label>Maksimal ball</label><input type="number" id="ntMax" value="100" min="1"></div>
       </div>
+      <div class="form-group">
+        <label>Rejim</label>
+        <select id="ntMode">
+          <option value="paper">Qo\`lda kiritiladigan (navbatdagi)</option>
+          <option value="online">Onlayn test (o\`quvchi onlayn topshiradi)</option>
+        </select>
+      </div>
+      <div id="ntOnlineBox" style="display:none;border-top:1px solid var(--border);padding-top:12px;margin-top:4px">
+        <div class="form-grid">
+          <div class="form-group"><label>Vaqt chegarasi (daqiqa, 0 = chegarasiz)</label><input type="number" id="ntTime" value="0" min="0"></div>
+          <div class="form-group"><label>Urinishlar soni</label><input type="number" id="ntAttempts" value="1" min="1"></div>
+        </div>
+        <div class="muted" style="margin:4px 0 8px">Savollar (har birida kamida 2 variant, bitta to\`g\`ri javob)</div>
+        <div id="ntQuestions"></div>
+        <button class="btn btn-outline btn-sm" id="ntAddQ" style="margin-top:8px">+ Savol</button>
+      </div>
       <div class="modal-actions">
         <button class="btn btn-outline" onclick="window.appCloseModal()">Bekor</button>
         <button class="btn btn-primary" id="ntSave">Yaratish</button>
       </div>`);
+
+    // --- Onlayn rejim: savol quruvchi ---
+    let qSeq = 0;
+    const box = document.getElementById('ntQuestions');
+    function addQuestion() {
+      const n = ++qSeq;
+      const div = document.createElement('div');
+      div.className = 'nt-question';
+      div.dataset.q = n;
+      div.style.cssText = 'border:1px solid var(--border);border-radius:8px;padding:10px;margin-bottom:8px';
+      div.innerHTML = `
+        <div style="display:flex;gap:8px;align-items:center;margin-bottom:6px">
+          <strong>Savol</strong>
+          <button class="btn btn-ghost btn-sm" style="color:var(--danger);margin-left:auto" data-act="del">O\`chirish</button>
+        </div>
+        <input class="q-text" placeholder="Savol matni" style="width:100%;margin-bottom:6px">
+        <div class="q-opts"></div>
+        <div style="display:flex;gap:8px;align-items:center;margin-top:6px">
+          <button class="btn btn-ghost btn-sm" data-act="addopt">+ Variant</button>
+          <label class="muted" style="margin-left:auto">Ball <input type="number" class="q-ball" min="0" value="0" style="width:70px"></label>
+        </div>
+        <div class="muted" style="margin-top:4px;font-size:12px">To\`g\`ri javobni variant yonidan belgilang</div>`;
+      box.appendChild(div);
+
+      const optsEl = div.querySelector('.q-opts');
+      function addOption(text = '') {
+        const row = document.createElement('div');
+        row.style.cssText = 'display:flex;gap:6px;align-items:center;margin-bottom:4px';
+        row.innerHTML = `
+          <input type="radio" name="qcorrect${n}" title="To\`g\`ri javob">
+          <input class="opt-text" placeholder="Variant" value="${escapeHtml(text)}" style="flex:1">
+          <button class="btn btn-ghost btn-sm" data-act="delopt" style="color:var(--danger)">×</button>`;
+        optsEl.appendChild(row);
+        row.querySelector('[data-act="delopt"]').addEventListener('click', () => {
+          const radios = optsEl.querySelectorAll('input[type=radio]');
+          if (radios.length <= 2) return toast('Kamida 2 ta variant kerak', 'error');
+          const wasChecked = row.querySelector('input[type=radio]').checked;
+          row.remove();
+          if (wasChecked) optsEl.querySelector('input[type=radio]').checked = false;
+        });
+      }
+      addOption(''); addOption(''); addOption(''); addOption('');
+      div.querySelector('[data-act="addopt"]').addEventListener('click', () => addOption());
+      div.querySelector('[data-act="del"]').addEventListener('click', () => div.remove());
+      return div;
+    }
+    document.getElementById('ntAddQ').addEventListener('click', addQuestion);
+
+    document.getElementById('ntMode').addEventListener('change', (e) => {
+      const online = e.target.value === 'online';
+      document.getElementById('ntOnlineBox').style.display = online ? '' : 'none';
+      if (online && !box.children.length) addQuestion();
+    });
+
+    function collectQuestions() {
+      const out = [];
+      const errs = [];
+      box.querySelectorAll('.nt-question').forEach((div, i) => {
+        const text = div.querySelector('.q-text').value.trim();
+        const opts = [...div.querySelectorAll('.q-opts > div')].map((row) => row.querySelector('.opt-text').value.trim());
+        const checked = [...div.querySelectorAll('.q-opts > div')].findIndex((row) => row.querySelector('input[type=radio]').checked);
+        const ball = Number(div.querySelector('.q-ball').value) || 0;
+        if (!text) errs.push(`${i + 1}-savol matni bo\`sh\``);
+        if (opts.filter(Boolean).length < 2) errs.push(`${i + 1}-savolda kamida 2 ta variant`);
+        if (checked < 0 || !opts[checked]) errs.push(`${i + 1}-savolda to\`g\`ri javob belgilanmagan`);
+        out.push({ text, options: opts, correct: checked, ball });
+      });
+      if (!out.length) errs.push('Kamida 1 ta savol kerak');
+      return { out, errs };
+    }
+
     document.getElementById('ntSave').addEventListener('click', async () => {
       const body = {
         title: document.getElementById('ntTitle').value.trim(),
@@ -532,12 +619,20 @@
         subject: document.getElementById('ntSubject').value,
         date: document.getElementById('ntDate').value || todayStr(),
         maxScore: Number(document.getElementById('ntMax').value) || 100,
+        mode: document.getElementById('ntMode').value,
       };
       if (!body.title || !body.className || !body.subject) return toast("Nomi, sinf va fan majburiy", 'error');
+      if (body.mode === 'online') {
+        const { out, errs } = collectQuestions();
+        if (errs.length) return toast(errs[0], 'error');
+        body.questions = out;
+        body.timeLimitSec = Math.max(0, Number(document.getElementById('ntTime').value) || 0) * 60;
+        body.maxAttempts = Math.max(1, Number(document.getElementById('ntAttempts').value) || 1);
+      }
       try {
         await API.post('/api/tests', body);
         closeModal();
-        toast('Nazorat yaratildi');
+        toast(body.mode === 'online' ? 'Onlayn test yaratildi' : 'Nazorat yaratildi');
         renderTests();
       } catch (e) {
         toast(e.message, 'error');

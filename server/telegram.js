@@ -100,7 +100,12 @@ function parentByChat(chatId) {
 
 function ensureCode(user) {
   if (!user.tgCode) {
-    user.tgCode = randomCode(8);
+    // Takroriy kod chiqmasligi uchun qayta yaratish
+    let code = randomCode(8);
+    while (db.store.users.some((x) => x.id !== user.id && x.tgCode === code)) {
+      code = randomCode(8);
+    }
+    user.tgCode = code;
     db.saveCollection('users');
   }
   return user.tgCode;
@@ -117,7 +122,10 @@ function linkUrlFor(user) {
 function linkParent(user, chatId, username) {
   const existingChat = linkForChat(chatId);
   const kids = parentStudents(user);
-  const primary = kids.length ? kids[0].id : (user.studentId || null);
+  // Asosiy farzand: avval user.studentId (panel ko'rsatgan bola), so'ng birinchi farzand
+  const primary = (user.studentId && kids.some((s) => s.id === user.studentId))
+    ? user.studentId
+    : (kids.length ? kids[0].id : (user.studentId || null));
   if (existingChat) {
     existingChat.userId = user.id;
     existingChat.active = true;
@@ -153,8 +161,7 @@ function unlinkUser(userId) {
 function rotateCode(userId) {
   const u = db.store.users.find((x) => x.id === userId);
   if (!u) return null;
-  u.tgCode = randomCode(8);
-  db.saveCollection('users');
+  // Eski kodni bekor qilish + linkni uzish, keyin ensureCode yangi unik kod yaratadi
   unlinkUser(userId);
   return linkUrlFor(u);
 }
