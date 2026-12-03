@@ -529,6 +529,21 @@
         </select>
       </div>
       <div id="ntOnlineBox" style="display:none;border-top:1px solid var(--border);padding-top:12px;margin-top:4px">
+        <div style="border:1px dashed var(--border);border-radius:8px;padding:10px;margin-bottom:10px">
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+            <strong>Word'dan import</strong>
+            <span class="muted" style="font-size:12px">.docx fayl yoki matn: 1. Savol? / A) variant / Javob: B</span>
+            <button class="btn btn-outline btn-sm" id="ntImportToggle" style="margin-left:auto">Import</button>
+          </div>
+          <div id="ntImportBox" style="display:none;margin-top:8px">
+            <div class="form-group"><label>.docx fayl</label><input type="file" id="ntImportFile" accept=".docx,.doc"></div>
+            <div class="form-group"><label>yoki matnni shu yerga qo'ying</label><textarea id="ntImportText" rows="6" style="width:100%" placeholder="1. Savol matni?&#10;A) variant1&#10;B) variant2&#10;C) variant3&#10;D) variant4&#10;Javob: B"></textarea></div>
+            <div style="display:flex;gap:8px;align-items:center">
+              <button class="btn btn-primary btn-sm" id="ntImportGo">Savollarni olish</button>
+              <span class="muted" id="ntImportInfo" style="font-size:12px"></span>
+            </div>
+          </div>
+        </div>
         <div class="form-grid">
           <div class="form-group"><label>Vaqt chegarasi (daqiqa, 0 = chegarasiz)</label><input type="number" id="ntTime" value="0" min="0"></div>
           <div class="form-group"><label>Urinishlar soni</label><input type="number" id="ntAttempts" value="1" min="1"></div>
@@ -545,7 +560,7 @@
     // --- Onlayn rejim: savol quruvchi ---
     let qSeq = 0;
     const box = document.getElementById('ntQuestions');
-    function addQuestion() {
+    function addQuestion(data) {
       const n = ++qSeq;
       const div = document.createElement('div');
       div.className = 'nt-question';
@@ -581,13 +596,67 @@
           row.remove();
           if (wasChecked) optsEl.querySelector('input[type=radio]').checked = false;
         });
+        return row;
       }
-      addOption(''); addOption(''); addOption(''); addOption('');
+      const rows = [];
+      const optCount = data && Array.isArray(data.options) ? data.options.length : 0;
+      for (let i = 0; i < Math.max(4, optCount); i++) rows.push(addOption(data && data.options ? (data.options[i] || '') : ''));
       div.querySelector('[data-act="addopt"]').addEventListener('click', () => addOption());
       div.querySelector('[data-act="del"]').addEventListener('click', () => div.remove());
+
+      // Import qilingan savolni to'ldirish
+      if (data) {
+        div.querySelector('.q-text').value = data.text || '';
+        div.querySelector('.q-ball').value = Number(data.ball) || 0;
+        if (Number.isInteger(data.correct) && data.correct >= 0 && rows[data.correct]) {
+          rows[data.correct].querySelector('input[type=radio]').checked = true;
+        }
+      }
       return div;
     }
-    document.getElementById('ntAddQ').addEventListener('click', addQuestion);
+    document.getElementById('ntAddQ').addEventListener('click', () => addQuestion());
+
+    // --- Word'dan import (faqat preview — saqlash ntSave orqali) ---
+    document.getElementById('ntImportToggle').addEventListener('click', () => {
+      const b = document.getElementById('ntImportBox');
+      b.style.display = b.style.display === 'none' ? '' : 'none';
+    });
+
+    function applyImported(data) {
+      box.innerHTML = '';
+      data.questions.forEach((q) => addQuestion(q));
+      document.getElementById('ntImportInfo').textContent =
+        `${data.total} ta savol olinga${data.fileName ? ' (' + data.fileName + ')' : ''}`;
+      if (data.warnings && data.warnings.length) toast(data.warnings[0], 'error');
+      else toast(`${data.total} ta savol import qilindi`, 'success');
+      if (!data.warnings || !data.warnings.length) {
+        document.getElementById('ntImportBox').style.display = 'none';
+      }
+    }
+
+    document.getElementById('ntImportGo').addEventListener('click', async () => {
+      const fileInput = document.getElementById('ntImportFile');
+      const text = document.getElementById('ntImportText').value;
+      const info = document.getElementById('ntImportInfo');
+      try {
+        let data;
+        if (fileInput.files && fileInput.files[0]) {
+          info.textContent = 'Fayl o`qilmoqda...';
+          const fd = new FormData();
+          fd.append('file', fileInput.files[0]);
+          data = await API.post('/api/tests/import/preview', fd, true);
+        } else if (text.trim()) {
+          info.textContent = 'Matn tahlil qilinmoqda...';
+          data = await API.post('/api/tests/import/preview', { text });
+        } else {
+          return toast('Fayl tanlang yoki matn qo`ying', 'error');
+        }
+        applyImported(data);
+      } catch (e) {
+        info.textContent = '';
+        toast(e.message, 'error');
+      }
+    });
 
     document.getElementById('ntMode').addEventListener('change', (e) => {
       const online = e.target.value === 'online';

@@ -1596,6 +1596,56 @@ app.post('/api/tests', authRequired, (req, res) => {
   res.status(201).json({ ok: true });
 });
 
+// Word (.docx) yoki matndan savollarni PREVIEW qilish — hech narsa yozilmaydi.
+// Faqat o'qituvchi/boshqaruvchilar; saqlash alohida POST /api/tests orqali.
+const quizParse = require('./quizParse');
+const quizImportUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 8 * 1024 * 1024 } });
+
+app.post('/api/tests/import/preview', authRequired, (req, res) => {
+  if (!['admin', 'super_admin', 'branch_admin', 'teacher'].includes(req.user.role)) {
+    return res.status(403).json({ error: 'Ruxsat yo`q' });
+  }
+  const respond = async (file, text) => {
+    try {
+      let source = '';
+      let fileName = '';
+      if (file) {
+        fileName = String(file.originalname || '');
+        if (/\.doc$/i.test(fileName) && !(file.buffer[0] === 0x50 && file.buffer[1] === 0x4b)) {
+          return res.status(400).json({ error: 'Eski .doc format o`qilmaydi — Word`da ".docx" formatida saqlang' });
+        }
+        source = await quizParse.docxToText(file.buffer);
+      } else {
+        source = String(text || '');
+      }
+      const parsed = quizParse.parseQuizText(source);
+      if (!parsed.questions.length) {
+        return res.status(400).json({ error: (parsed.errors[0] || 'Savollar topilmadi'), warnings: parsed.warnings });
+      }
+      res.json({
+        fileName,
+        total: parsed.questions.length,
+        questions: parsed.questions,
+        warnings: parsed.warnings,
+        errors: parsed.errors,
+      });
+    } catch (e) {
+      res.status(400).json({ error: e.message });
+    }
+  };
+
+  const ct = String(req.headers['content-type'] || '');
+  if (ct.includes('multipart/form-data')) {
+    quizImportUpload.single('file')(req, res, (err) => {
+      if (err) return res.status(400).json({ error: 'Faylni o`qib bo`lmadi: ' + err.message });
+      if (!req.file) return res.status(400).json({ error: 'Fayl tanlanmagan' });
+      respond(req.file, '');
+    });
+  } else {
+    respond(null, (req.body || {}).text);
+  }
+});
+
 app.put('/api/tests/:id/results', authRequired, (req, res) => {
   if (!['admin', 'super_admin', 'branch_admin', 'teacher'].includes(req.user.role)) {
     return res.status(403).json({ error: 'Ruxsat yo`q' });
