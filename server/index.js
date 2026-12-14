@@ -2666,13 +2666,11 @@ app.get('/api/export/shortlist', authRequired, adminOnly, async (req, res) => {
   res.send(buffer);
 });
 
-// To'lovlar jadvali uchun to'liq F.I.Sh.: "ALIYEV Aziz Olimovich"
-// (familya katta harfda, ism va otasining ismi to'liq yoziladi)
+// To'lovlar jadvali uchun to'liq F.I.Sh.: "Abduraxmonov Abubakir Abduxakim o'g'li"
+// (familya, ism va otasining ismi hammasi oddiy qilib)
 function paymentStudentFio(s) {
-  const last = String((s && s.lastName) || '').trim().toUpperCase();
-  const first = String((s && s.firstName) || '').trim();
-  const patronymic = String((s && s.patronymic) || '').trim();
-  return [last, first, patronymic].filter(Boolean).join(' ');
+  const parts = [String((s && s.lastName) || '').trim(), String((s && s.firstName) || '').trim(), String((s && s.patronymic) || '').trim()].filter(Boolean);
+  return parts.join(' ');
 }
 
 // ---------- Sinf oylik to'lovlar jadvalini Word (docx) qilib yuklab olish (12 oy + Imzo) ----------
