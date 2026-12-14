@@ -2666,6 +2666,15 @@ app.get('/api/export/shortlist', authRequired, adminOnly, async (req, res) => {
   res.send(buffer);
 });
 
+// To'lovlar jadvali uchun to'liq F.I.Sh.: "ALIYEV Aziz Olimovich"
+// (familya katta harfda, ism va otasining ismi to'liq yoziladi)
+function paymentStudentFio(s) {
+  const last = String((s && s.lastName) || '').trim().toUpperCase();
+  const first = String((s && s.firstName) || '').trim();
+  const patronymic = String((s && s.patronymic) || '').trim();
+  return [last, first, patronymic].filter(Boolean).join(' ');
+}
+
 // ---------- Sinf oylik to'lovlar jadvalini Word (docx) qilib yuklab olish (12 oy + Imzo) ----------
 app.get('/api/export/payments', authRequired, adminOnly, async (req, res) => {
   const className = String(req.query.className || '').trim();
@@ -2679,11 +2688,8 @@ app.get('/api/export/payments', authRequired, adminOnly, async (req, res) => {
     .forEach((p) => { (paidById[p.studentId] = paidById[p.studentId] || new Set()).add(Number(p.month) + '-' + Number(p.year)); });
   const ORDER = [9, 10, 11, 12, 1, 2, 3, 4, 5, 6, 7, 8];
   const rows = students.map((s) => {
-    const last = String(s.lastName || '').trim().toUpperCase();
-    const fi = s.firstName ? ' ' + s.firstName.trim().charAt(0).toUpperCase() + '.' : '';
-    const pi = s.patronymic ? s.patronymic.trim().charAt(0).toUpperCase() : '';
     const paid = paidById[s.id] || new Set();
-    return { fio: last + fi + pi, months: ORDER.map((m) => paid.has(m + '-' + (m >= 9 ? year : year + 1))) };
+    return { fio: paymentStudentFio(s), months: ORDER.map((m) => paid.has(m + '-' + (m >= 9 ? year : year + 1))) };
   });
   const { Document, Packer, Paragraph, TextRun, Table, TableRow, TableCell, WidthType, TableLayoutType, VerticalAlign, BorderStyle, PageOrientation, AlignmentType } = require('docx');
   const TNR = 'Times New Roman';
@@ -2691,7 +2697,8 @@ app.get('/api/export/payments', authRequired, adminOnly, async (req, res) => {
   const MONTHS = ['Sen', 'Okt', 'Noy', 'Dek', 'Yan', 'Fev', 'Mar', 'Apr', 'May', 'Iyn', 'Iyl', 'Avg'];
   const PAGE_W = 16838, M_SIDE = 567, M_TB = 567;
   const USABLE = PAGE_W - M_SIDE * 2;
-  const COLS = [600, 3000].concat(Array(12).fill(800), [2504]);
+  // F.I.Sh. to'liq yoziladi — ustun kengaytirildi, oylar biroz toraytirildi (jami o'zgarmadi)
+  const COLS = [600, 4200].concat(Array(12).fill(750), [1904]);
   const B = { style: BorderStyle.SINGLE, size: 4, color: '000000' };
   const cell = (text, o) => new TableCell({
     width: { size: COLS[o.col], type: WidthType.DXA },
@@ -2856,7 +2863,7 @@ app.get('/api/export/payments/pdf', authRequired, adminOnly, (req, res) => {
       if (p) { paidCount++; paidSum += fee; }
       y = drawRow(y, cols, {
         idx: i + 1,
-        name: `${s.lastName || ''} ${s.firstName || ''}`.trim(),
+        name: paymentStudentFio(s),
         cls: s.className || '(sinsiz)',
         fee: fee ? fmtMoney(fee) + " so'm" : '—',
         status: p ? "To'langan" : "To'lanmagan",
@@ -2893,7 +2900,7 @@ app.get('/api/export/payments/pdf', authRequired, adminOnly, (req, res) => {
       y = ensureSpace(y, ROW_H, cols);
       const cells = {
         idx: i + 1,
-        name: `${String(s.lastName || '').trim().toUpperCase()} ${String(s.firstName || '').trim().charAt(0).toUpperCase()}${s.patronymic ? String(s.patronymic).trim().charAt(0).toUpperCase() : ''}`.trim(),
+        name: paymentStudentFio(s),
         sign: '',
       };
       const fills = {};
